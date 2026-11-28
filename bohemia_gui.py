@@ -655,9 +655,11 @@ class App(tk.Tk):
                     messagebox.showwarning(APP_TITLE, 'Не удалось найти релизы: репозиторий программы на GitHub '
                                                       'закрыт (private), а программа заходит туда без входа. '
                                                       'Сделайте репозиторий публичным, и обновления заработают.')
-                else:
-                    messagebox.showwarning(APP_TITLE, f'Не удалось проверить обновления (нет интернета или GitHub '
-                                                      f'недоступен).\n\n{err}')
+                elif messagebox.askyesno(APP_TITLE, f'Не удалось проверить обновления (нет интернета или GitHub '
+                                                    f'недоступен).\n\n{err}\n\nОткрыть страницу загрузки в браузере, '
+                                                    f'чтобы скачать новую версию вручную?'):
+                    import webbrowser
+                    webbrowser.open(f'https://github.com/{updater.REPO}/releases/latest')
             return
         if not rel:
             self.upd_label.configure(text='Установлена последняя версия' if manual else '')
@@ -838,7 +840,10 @@ class App(tk.Tk):
                 elif kind == 'upd_fail':
                     self.upd_btn.configure(state='normal')
                     self.upd_label.configure(text='')
-                    messagebox.showerror(APP_TITLE, f'Не удалось скачать обновление: {val}')
+                    if messagebox.askyesno(APP_TITLE, f'Не удалось скачать обновление: {val}\n\n'
+                                                      f'Открыть страницу загрузки, чтобы скачать установщик вручную?'):
+                        import webbrowser
+                        webbrowser.open(f'https://github.com/{updater.REPO}/releases/latest')
                 elif kind == 'error':
                     self.status.configure(text='Ошибка', foreground=ui.BAD)
                     self.btn.configure(state='normal')
@@ -882,6 +887,11 @@ def selftest(path):
         t = time.perf_counter()
         index, n = core.build_index(tmp, log=lines.append)
         lines.append(f'{run}: codes {len(index)}, {time.perf_counter() - t:.2f} s, workers {index_cache._workers()}')
+    try:        # проверка обновлений из собранной программы (сертификаты через хранилище Windows)
+        rel = updater.latest()
+        lines.append(f'update check ok: latest {rel["version"]}, ssl {type(updater.ssl_context()).__module__}')
+    except Exception as e:
+        lines.append(f'update check FAILED: {e}')
     with open(path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
 
