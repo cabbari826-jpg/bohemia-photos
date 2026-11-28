@@ -1,4 +1,5 @@
-; Inno Setup: установщик для Inventa.exe (собирается после PyInstaller)
+; Inno Setup: установщик Inventa (собирается после PyInstaller, из папки dist_dir\Inventa — сборка onedir:
+; программа запускается сразу, без распаковки во временную папку при каждом старте)
 ; Раньше программа называлась Bohemia Photos. AppId оставлен прежним, поэтому новая версия
 ; ставится поверх старой (та же запись в «Установке и удалении программ»), а старые exe и ярлыки удаляются.
 #define AppVer GetEnv("APP_VERSION")
@@ -44,9 +45,11 @@ Name: "desktopicon"; Description: "Ярлык на рабочем столе"
 Type: files; Name: "{app}\BohemiaPhotos.exe"
 Type: files; Name: "{autodesktop}\Bohemia Photos.lnk"
 Type: filesandordirs; Name: "{autoprograms}\Bohemia Photos"
+; библиотеки прошлой версии (новые кладутся заново)
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "dist\Inventa.exe"; DestDir: "{app}"
+Source: "dist_dir\Inventa\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Inventa"; Filename: "{app}\Inventa.exe"

@@ -3,3 +3,5 @@ build/
 *.spec
 __pycache__/
 version_info.txt
+dist_dir/
+build_dir/

@@ -69,11 +69,29 @@ def overlap_ratio(a, b):
 
 
 # ---------------------------------------------------------------- страница
+def image_info(page):
+    """То же, что page.get_image_info(xrefs=True), но в десятки раз быстрее: с xrefs=True PyMuPDF
+    распаковывает каждую картинку страницы и считает её контрольную сумму (на страницу каталога
+    уходило 0,2 с). Здесь xref находим по положению картинки через get_image_rects."""
+    infos = page.get_image_info()
+    placed = []
+    try:
+        for it in page.get_images(full=True):
+            for r in page.get_image_rects(it[0]):
+                placed.append((tuple(r), it[0]))
+    except Exception:
+        placed = []
+    for info in infos:
+        b = info['bbox']
+        info['xref'] = next((x for r, x in placed if all(abs(r[i] - b[i]) < 0.5 for i in range(4))), 0)
+    return infos
+
+
 def page_images(page):
     """Картинки страницы: [(rect, xref)]. xref = None, если картинка склеена из нескольких."""
     W, H = page.rect.width, page.rect.height
     out = []
-    for info in page.get_image_info(xrefs=True):
+    for info in image_info(page):
         r = pymupdf.Rect(info['bbox']) & page.rect
         if r.is_empty or r.width < 15 or r.height < 15:
             continue
@@ -281,16 +299,14 @@ def catalog_rank(name):
 
 
 def build_index(folder, log=print, progress=None):
+    import index_cache
     index = collections.defaultdict(list)
-    pdfs = sorted(set(glob.glob(os.path.join(folder, '*.pdf')) + glob.glob(os.path.join(folder, '*.PDF'))))
-    for k, f in enumerate(pdfs):
+    pdfs = index_cache.list_pdfs(folder)
+    pages = index_cache.read_catalogs(pdfs, 'guzzini_photos', 'page_items', 'guzzini', log, progress)
+    for f in pdfs:
         name = os.path.basename(f)
-        log(f'  {name}')
-        doc = pymupdf.open(f)
-        for pn, page in enumerate(doc):
-            if progress:
-                progress(0.5 * (k + pn / max(len(doc), 1)) / max(len(pdfs), 1))
-            for it in page_items(page):
+        for pn, items in pages.get(f, []):
+            for it in items:
                 it.update(file=f, catalog=name, page=pn + 1)
                 index[it['code']].append(it)
     return index, len(pdfs)

@@ -860,5 +860,39 @@ class App(tk.Tk):
         self.log.configure(state='disabled')
 
 
+def selftest(path):
+    """Проверка собранной программы в CI (INVENTA_SELFTEST=файл): каталог читается в нескольких
+    процессах и из кеша, результат пишется в файл. В exe дочерние процессы работают только при
+    freeze_support, поэтому это нужно проверять именно на собранной программе."""
+    import tempfile
+    import time
+    import pymupdf
+    import index_cache
+    tmp = tempfile.mkdtemp()
+    doc = pymupdf.open()
+    for i in range(90):
+        page = doc.new_page()
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+        pix.clear_with(200)
+        page.insert_image(pymupdf.Rect(100, 100, 200, 200), pixmap=pix)
+        page.insert_text((110, 220), f'1SI{i:02d}/00000/630')
+    doc.save(os.path.join(tmp, 'test.pdf'))
+    lines = []
+    for run in ('cold', 'warm'):
+        t = time.perf_counter()
+        index, n = core.build_index(tmp, log=lines.append)
+        lines.append(f'{run}: codes {len(index)}, {time.perf_counter() - t:.2f} s, workers {index_cache._workers()}')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
 if __name__ == '__main__':
-    App().mainloop()
+    import multiprocessing
+    multiprocessing.freeze_support()          # дочерние процессы для чтения каталогов в exe
+    if os.environ.get('INVENTA_SELFTEST'):
+        selftest(os.environ['INVENTA_SELFTEST'])
+        sys.exit(0)
+    app = App()
+    if os.environ.get('INVENTA_EXIT_AFTER_START'):      # замер времени запуска в CI
+        app.after(10, app.destroy)
+    app.mainloop()
