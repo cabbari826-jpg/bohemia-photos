@@ -31,6 +31,7 @@ from PIL import Image
 
 import bohemia_photos as core
 import table_catalog
+import coincasa_photos
 
 BASE_RE = re.compile(r'^(\d{4})\.(\d{2})$|^(\d{6})$|^(\d{8,9})$|^(\d{6}[A-Z]{2}\d{2})$')
 COLOR_RE = re.compile(r'^\d{2,3}$')
@@ -68,11 +69,29 @@ def overlap_ratio(a, b):
 
 
 # ---------------------------------------------------------------- страница
+def image_info(page):
+    """То же, что page.get_image_info(xrefs=True), но в десятки раз быстрее: с xrefs=True PyMuPDF
+    распаковывает каждую картинку страницы и считает её контрольную сумму (на страницу каталога
+    уходило 0,2 с). Здесь xref находим по положению картинки через get_image_rects."""
+    infos = page.get_image_info()
+    placed = []
+    try:
+        for it in page.get_images(full=True):
+            for r in page.get_image_rects(it[0]):
+                placed.append((tuple(r), it[0]))
+    except Exception:
+        placed = []
+    for info in infos:
+        b = info['bbox']
+        info['xref'] = next((x for r, x in placed if all(abs(r[i] - b[i]) < 0.5 for i in range(4))), 0)
+    return infos
+
+
 def page_images(page):
     """Картинки страницы: [(rect, xref)]. xref = None, если картинка склеена из нескольких."""
     W, H = page.rect.width, page.rect.height
     out = []
-    for info in page.get_image_info(xrefs=True):
+    for info in image_info(page):
         r = pymupdf.Rect(info['bbox']) & page.rect
         if r.is_empty or r.width < 15 or r.height < 15:
             continue
@@ -280,16 +299,14 @@ def catalog_rank(name):
 
 
 def build_index(folder, log=print, progress=None):
+    import index_cache
     index = collections.defaultdict(list)
-    pdfs = sorted(set(glob.glob(os.path.join(folder, '*.pdf')) + glob.glob(os.path.join(folder, '*.PDF'))))
-    for k, f in enumerate(pdfs):
+    pdfs = index_cache.list_pdfs(folder)
+    pages = index_cache.read_catalogs(pdfs, 'guzzini_photos', 'page_items', 'guzzini', log, progress)
+    for f in pdfs:
         name = os.path.basename(f)
-        log(f'  {name}')
-        doc = pymupdf.open(f)
-        for pn, page in enumerate(doc):
-            if progress:
-                progress(0.5 * (k + pn / max(len(doc), 1)) / max(len(pdfs), 1))
-            for it in page_items(page):
+        for pn, items in pages.get(f, []):
+            for it in items:
                 it.update(file=f, catalog=name, page=pn + 1)
                 index[it['code']].append(it)
     return index, len(pdfs)
@@ -426,12 +443,15 @@ HELIOS_CODE = re.compile(r'^\d{4}-\w{3}$')
 
 
 def detect_brand(path):
-    """'bohemia', 'guzzini' или 'helios' по имени файла и кодам в прайсе
-    (91L/1SI97/… — Bohemia, 2941-001 и штрихкоды 4006657… — Helios, остальное — Guzzini и др.)."""
+    """'bohemia', 'guzzini', 'helios' или 'coincasa' по имени файла и кодам в прайсе
+    (91L/1SI97/… — Bohemia, 2941-001 и штрихкоды 4006657… — Helios, Style Code S2620155-0115 — Coincasa,
+    остальное — Guzzini и др.)."""
     name = os.path.basename(path).lower()
-    for key in ('bohemia', 'guzzini', 'helios'):
+    for key in ('bohemia', 'guzzini', 'helios', 'coincasa'):
         if key in name:
             return key
+    if re.match(r'^cat_\d+_dbformat\.xlsx$', name):
+        return 'coincasa'
     try:
         if name.endswith('.pdf'):
             doc = pymupdf.open(path)
@@ -450,6 +470,8 @@ def detect_brand(path):
             t = str(v).strip() if v is not None else ''
             if BOHEMIA_CODE.match(t):
                 return 'bohemia'
+            if coincasa_photos.is_coincasa_code(t) or t.lower() == 'style code':
+                return 'coincasa'
             if HELIOS_CODE.match(t) or t.startswith('4006657') or 'helios' in t.lower():
                 helios += 1
     return 'helios' if helios >= 3 else 'guzzini'

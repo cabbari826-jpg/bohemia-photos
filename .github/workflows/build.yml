@@ -28,7 +28,31 @@ jobs:
         timeout-minutes: 3
         run: python ui_smoke.py
       - run: python make_version_info.py
+      # Inventa.exe — один файл для запуска без установки; для установщика — папка (onedir):
+      # такая программа запускается сразу, без распаковки ~40 МБ во временную папку при каждом старте
       - run: python -m PyInstaller --noconfirm --onefile --windowed --name Inventa --add-data "VERSION;." --add-data "app.ico;." --add-data "app.png;." --add-data "fonts;fonts" --collect-all tkinterdnd2 --icon app.ico --version-file version_info.txt bohemia_gui.py
+      - run: python -m PyInstaller --noconfirm --onedir --windowed --name Inventa --distpath dist_dir --workpath build_dir --add-data "VERSION;." --add-data "app.ico;." --add-data "app.png;." --add-data "fonts;fonts" --collect-all tkinterdnd2 --icon app.ico --version-file version_info.txt bohemia_gui.py
+      - name: Self-test of the built app (parallel catalogue reading, cache, start time)
+        shell: pwsh
+        run: |
+          foreach ($exe in @('dist\Inventa.exe', 'dist_dir\Inventa\Inventa.exe')) {
+            $out = "$env:RUNNER_TEMP\selftest.txt"
+            Remove-Item $out -ErrorAction SilentlyContinue
+            $env:INVENTA_SELFTEST = $out
+            Start-Process $exe -Wait
+            Remove-Item Env:INVENTA_SELFTEST
+            Write-Host "== $exe"; Get-Content $out
+            $t = Get-Content $out -Raw
+            if (($t -split 'codes 90').Count -ne 3) { throw "catalogue self-test failed: $exe" }
+            if ($t -match 'недоступно') { throw "parallel reading does not work in $exe" }
+            $env:INVENTA_EXIT_AFTER_START = '1'
+            foreach ($i in 1..3) {
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              Start-Process $exe -Wait
+              Write-Host ("start {0}: {1:n2} s" -f $i, $sw.Elapsed.TotalSeconds)
+            }
+            Remove-Item Env:INVENTA_EXIT_AFTER_START
+          }
       - name: Installer (Inno Setup)
         shell: pwsh
         run: |
@@ -67,6 +91,11 @@ jobs:
           Write-Host "new:" $v "exit:" $p.ExitCode
           Get-Process Inventa -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not $v.StartsWith($env:APP_VERSION)) { throw "update did not replace Inventa.exe ($v)" }
+          if (-not (Test-Path "$dir\_internal")) { throw "installed app has no _internal folder (onedir)" }
+          $env:INVENTA_EXIT_AFTER_START = '1'
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          Start-Process $exe -Wait
+          Write-Host ("installed app start: {0:n2} s" -f $sw.Elapsed.TotalSeconds)
       - uses: actions/upload-artifact@v4
         with:
           name: Inventa

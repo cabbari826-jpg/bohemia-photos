@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Окно программы. Сначала выбирается действие:
   • «Proforma / Invoice → Excel» — PDF или Excel документов в Excel-отчёт, по желанию сверка с прайсами;
-  • «Фото из каталогов» — вырезка фото по прайсам (бренд каждого прайса — Bohemia или Guzzini —
-    определяется сам, его можно поменять).
+  • «Фото из каталогов» — вырезка фото по прайсам (бренд каждого прайса — Bohemia, Guzzini, Helios
+    или Coincasa — определяется сам, его можно поменять).
 """
 import os
 import sys
@@ -14,6 +14,7 @@ from tkinter import ttk, filedialog, messagebox
 
 import bohemia_photos as core
 import guzzini_photos
+import coincasa_photos
 import invoice_reader
 import updater
 import ui_theme as ui
@@ -21,7 +22,8 @@ import motion
 from motion import MotionButton
 
 APP_TITLE = 'Inventa — каталоги и документы'
-BRANDS = {'bohemia': ('Bohemia', core), 'guzzini': ('Guzzini', guzzini_photos), 'helios': ('Helios', guzzini_photos)}
+BRANDS = {'bohemia': ('Bohemia', core), 'guzzini': ('Guzzini', guzzini_photos), 'helios': ('Helios', guzzini_photos),
+          'coincasa': ('Coincasa', coincasa_photos)}
 PRICE_TYPES = [('Excel и PDF', '*.xlsx *.xls *.csv *.pdf *.PDF'), ('Все файлы', '*.*')]
 
 
@@ -374,12 +376,13 @@ class PhotosScreen(ttk.Frame):
                                extra=[('Сменить бренд', self.toggle_brand)])
         self.prices.grid(row=0, column=1, columnspan=2, sticky='ew', pady=6)
         self.prices.on_add = self._added
-        path_row(frm, 1, 2, 'Папка с каталогами', self.catalogs, self.pick_catalogs, hint='PDF-каталоги поставщиков')
+        path_row(frm, 1, 2, 'Папка с каталогами', self.catalogs, self.pick_catalogs, hint='PDF-каталоги, для Coincasa — PDF заказов')
         path_row(frm, 2, 3, 'Имеющиеся фото', self.existing, self.pick_existing, hint='необязательно — их пропустим')
         path_row(frm, 3, 4, 'Куда сохранить результат', self.out, self.pick_out)
         ttk.Label(self, style='Muted.TLabel',
                   text='Бренд каждого прайса определяется по кодам. Если ошибся — выделите прайс и нажмите '
-                       '«Сменить бренд».', wraplength=820, justify='left').pack(anchor='w', pady=(8, 0))
+                       '«Сменить бренд». Coincasa: прайс Cat_XXXX_dbformat.xlsx, в папке — PDF заказов '
+                       '(ORDER PROPOSAL); фото сохраняются по Article Code, цены и кол-во сверяются с прайсом.', wraplength=820, justify='left').pack(anchor='w', pady=(8, 0))
 
     def _label(self, p):
         name = BRANDS[self.brand.get(p, 'bohemia')][0]
@@ -575,7 +578,7 @@ class App(tk.Tk):
           'Проверка «кол-во × цена = сумма»']),
         ('photos', '🖼', 'Фото из каталогов',
          'По кодам из прайс-листа находит товары в PDF-каталогах и сохраняет их фото.',
-         ['Bohemia, Guzzini, Helios', 'Несколько прайсов за один запуск', 'Пропускает фото, которые уже есть']),
+         ['Bohemia, Guzzini, Helios, Coincasa', 'Несколько прайсов за один запуск', 'Пропускает фото, которые уже есть']),
     ]
 
     def _build_home(self):
@@ -857,5 +860,39 @@ class App(tk.Tk):
         self.log.configure(state='disabled')
 
 
+def selftest(path):
+    """Проверка собранной программы в CI (INVENTA_SELFTEST=файл): каталог читается в нескольких
+    процессах и из кеша, результат пишется в файл. В exe дочерние процессы работают только при
+    freeze_support, поэтому это нужно проверять именно на собранной программе."""
+    import tempfile
+    import time
+    import pymupdf
+    import index_cache
+    tmp = tempfile.mkdtemp()
+    doc = pymupdf.open()
+    for i in range(90):
+        page = doc.new_page()
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+        pix.clear_with(200)
+        page.insert_image(pymupdf.Rect(100, 100, 200, 200), pixmap=pix)
+        page.insert_text((110, 220), f'1SI{i:02d}/00000/630')
+    doc.save(os.path.join(tmp, 'test.pdf'))
+    lines = []
+    for run in ('cold', 'warm'):
+        t = time.perf_counter()
+        index, n = core.build_index(tmp, log=lines.append)
+        lines.append(f'{run}: codes {len(index)}, {time.perf_counter() - t:.2f} s, workers {index_cache._workers()}')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
 if __name__ == '__main__':
-    App().mainloop()
+    import multiprocessing
+    multiprocessing.freeze_support()          # дочерние процессы для чтения каталогов в exe
+    if os.environ.get('INVENTA_SELFTEST'):
+        selftest(os.environ['INVENTA_SELFTEST'])
+        sys.exit(0)
+    app = App()
+    if os.environ.get('INVENTA_EXIT_AFTER_START'):      # замер времени запуска в CI
+        app.after(10, app.destroy)
+    app.mainloop()

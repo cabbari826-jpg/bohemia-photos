@@ -20,7 +20,6 @@ import io
 import os
 import re
 import sys
-import glob
 import collections
 
 import pymupdf
@@ -92,17 +91,14 @@ def page_items(page):
 
 
 def build_index(folder, log=print, progress=None):
+    import index_cache
     index = collections.defaultdict(list)
-    pdfs = sorted(glob.glob(os.path.join(folder, '*.pdf')) + glob.glob(os.path.join(folder, '*.PDF')))
-    pdfs = sorted(set(pdfs))
-    for k, f in enumerate(pdfs):
+    pdfs = index_cache.list_pdfs(folder)
+    pages = index_cache.read_catalogs(pdfs, 'bohemia_photos', 'page_items', 'bohemia', log, progress)
+    for f in pdfs:
         name = os.path.basename(f)
-        log(f'  {name}')
-        doc = pymupdf.open(f)
-        for pn, page in enumerate(doc):
-            if progress:
-                progress(0.5 * (k + pn / max(len(doc), 1)) / max(len(pdfs), 1))
-            for it in page_items(page):
+        for pn, items in pages.get(f, []):
+            for it in items:
                 it.update(file=f, catalog=name, page=pn + 1)
                 index[it['code']].append(it)
     return index, len(pdfs)
@@ -287,12 +283,34 @@ def describe_match(desc, label, details='', code=''):
 
 
 # ---------------------------------------------------------------- вырезка
+def get_page(docs, file, page_no):
+    """Страница PDF; последние открытые страницы держим под рукой (соседние строки прайса
+    обычно на одной странице каталога, а загрузка страницы — самое дорогое в вырезке)."""
+    pages = docs.setdefault(None, collections.OrderedDict())
+    key = (file, page_no)
+    if key in pages:
+        pages.move_to_end(key)
+        return pages[key]
+    doc = docs.get(file) or docs.setdefault(file, pymupdf.open(file))
+    page = pages[key] = doc[page_no - 1]
+    if len(pages) > 24:
+        pages.popitem(last=False)
+    return page
+
+
 def crop(it, docs):
-    doc = docs.get(it['file']) or docs.setdefault(it['file'], pymupdf.open(it['file']))
-    page = doc[it['page'] - 1]
+    page = get_page(docs, it['file'], it['page'])
     r = pymupdf.Rect(it['rect'])
     r = pymupdf.Rect(r.x0 - 3, r.y0 - 3, r.x1 + 3, r.y1 + 3) & page.rect
-    pix = page.get_pixmap(clip=r, dpi=DPI, alpha=False)
+    # список отрисовки страницы строим один раз: get_pixmap строил его заново для каждой вырезки
+    lists = docs.setdefault('displaylists', {})
+    key = (it['file'], it['page'])
+    dl = lists.get(key)
+    if dl is None:
+        if len(lists) > 24:
+            lists.clear()
+        dl = lists[key] = page.get_displaylist()
+    pix = dl.get_pixmap(matrix=pymupdf.Matrix(DPI / 72, DPI / 72), clip=r, alpha=False)
     return Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
 
 
