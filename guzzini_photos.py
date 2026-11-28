@@ -31,6 +31,7 @@ from PIL import Image
 
 import bohemia_photos as core
 import table_catalog
+import coincasa_photos
 
 BASE_RE = re.compile(r'^(\d{4})\.(\d{2})$|^(\d{6})$|^(\d{8,9})$|^(\d{6}[A-Z]{2}\d{2})$')
 COLOR_RE = re.compile(r'^\d{2,3}$')
@@ -426,12 +427,15 @@ HELIOS_CODE = re.compile(r'^\d{4}-\w{3}$')
 
 
 def detect_brand(path):
-    """'bohemia', 'guzzini' или 'helios' по имени файла и кодам в прайсе
-    (91L/1SI97/… — Bohemia, 2941-001 и штрихкоды 4006657… — Helios, остальное — Guzzini и др.)."""
+    """'bohemia', 'guzzini', 'helios' или 'coincasa' по имени файла и кодам в прайсе
+    (91L/1SI97/… — Bohemia, 2941-001 и штрихкоды 4006657… — Helios, Style Code S2620155-0115 — Coincasa,
+    остальное — Guzzini и др.)."""
     name = os.path.basename(path).lower()
-    for key in ('bohemia', 'guzzini', 'helios'):
+    for key in ('bohemia', 'guzzini', 'helios', 'coincasa'):
         if key in name:
             return key
+    if re.match(r'^cat_\d+_dbformat\.xlsx$', name):
+        return 'coincasa'
     try:
         if name.endswith('.pdf'):
             doc = pymupdf.open(path)
@@ -450,6 +454,8 @@ def detect_brand(path):
             t = str(v).strip() if v is not None else ''
             if BOHEMIA_CODE.match(t):
                 return 'bohemia'
+            if coincasa_photos.is_coincasa_code(t) or t.lower() == 'style code':
+                return 'coincasa'
             if HELIOS_CODE.match(t) or t.startswith('4006657') or 'helios' in t.lower():
                 helios += 1
     return 'helios' if helios >= 3 else 'guzzini'
